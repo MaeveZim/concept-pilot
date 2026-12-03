@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Category learning study</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>/*@@JSPSYCH_CSS@@*/</style>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1f1f1d; background: #fcfcfb; }
+  .jspsych-content { max-width: 760px; line-height: 1.5; }
+  .stim { display: block; margin: 0 auto 8px; }
+  .prompt { font-size: 20px; margin: 6px 0 14px; }
+  .fb-correct { color: #0f7a3d; font-size: 24px; font-weight: 600; }
+  .fb-wrong { color: #b3261e; font-size: 24px; font-weight: 600; }
+  .fb-detail { font-size: 18px; margin-top: 4px; }
+  .note { color: #5c5b57; font-size: 15px; }
+  .instr { text-align: left; font-size: 17px; }
+  .instr li { margin-bottom: 6px; }
+  .probe-box { background: #f1f0ec; border-radius: 10px; padding: 18px 22px; margin: 6px auto 4px; max-width: 560px; }
+  .probe-box input[type=number] { font-size: 22px; width: 110px; padding: 6px; text-align: center; }
+  .consent { text-align: left; border: 2px dashed #b3261e; padding: 14px 18px; border-radius: 8px; }
+  textarea { font-size: 16px; width: 520px; max-width: 90vw; }
+  .jspsych-btn { font-size: 18px; padding: 10px 28px; margin: 0 10px; }
+</style>
+<script>/*@@JSPSYCH_JS@@*/</script>
+<script>/*@@PLUGINS_JS@@*/</script>
+</head>
+<body>
+<script>
+/* ==========================================================================
+   SETTINGS — edit these
+   ========================================================================== */
+const DATAPIPE_EXPERIMENT_ID = "";   // e.g. "aBcD1234" from pipe.jspsych.org to save to OSF; "" = download CSV at the end
+const FEEDBACK_MS = 1500;            // how long feedback stays on screen
+const N_TEST_ITEMS = 8;              // no-feedback test after each concept (each item once)
+
+// Fixed sequences chosen with the Bayesian learner (from select_sequences.py).
+const DESIGN = /*@@SEQUENCES_JSON@@*/;
+
+/* ==========================================================================
+   CONDITION ASSIGNMENT
+   ?pid=P07&cond=3 in the URL. cond 0–11 counterbalances concept order (6 orders)
+   × sequence version (2). Without cond, a random one is chosen.
+   ========================================================================== */
+const params = new URLSearchParams(window.location.search);
+const PID = params.get("pid") || ("anon-" + Math.random().toString(36).slice(2, 8));
+const COND = params.has("cond") ? (parseInt(params.get("cond"), 10) % 12) : Math.floor(Math.random() * 12);
+const TYPES = ["I", "IV", "VI"];
+const ORDERS = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+const ORDER = ORDERS[COND % 6].map(i => TYPES[i]);
+const SEQ_VERSION = Math.floor(COND / 6);               // 0 or 1
+const STIM_SETS = ["shapes", "bugs", "houses"];         // fixed by position: 1st concept = shapes, ...
+const NAMES = ["DAX", "WUG", "BLICKET"];                 // made-up category name per position
+
+function shuffle(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+// For each concept: which physical feature shows which abstract dimension, and which value is "0".
+const MAPPINGS = ORDER.map(() => ({ perm: shuffle([0, 1, 2]), flip: [0, 1, 2].map(() => Math.random() < 0.5 ? 1 : 0) }));
+
+/* ==========================================================================
+   STIMULI — three sets, each with three binary features
+   ========================================================================== */
+function itemBits(k) { return [(k >> 2) & 1, (k >> 1) & 1, k & 1]; }   // abstract (dim1, dim2, dim3)
+
+function physicalValues(k, mapping) {
+  const b = itemBits(k);
+  return [0, 1, 2].map(j => b[mapping.perm[j]] ^ mapping.flip[j]);
+}
+
+const FEATURE_NAMES = {
+  shapes: [["blue", "orange"], ["circle", "square"], ["small", "large"]],
+  bugs:   [["round body", "long body"], ["plain", "spotted"], ["no antennae", "antennae"]],
+  houses: [["pointed roof", "flat roof"], ["one window", "two windows"], ["no chimney", "chimney"]],
+};
+
+function drawShapes(v) {
+  const color = v[0] ? "#eb6834" : "#2a78d6";
+  const s = v[2] ? 150 : 70;
+  const c = 110;
+  const shape = v[1]
+    ? `<rect x="${c - s / 2}" y="${c - s / 2}" width="${s}" height="${s}" rx="6" fill="${color}"/>`
+    : `<circle cx="${c}" cy="${c}" r="${s / 2}" fill="${color}"/>`;
+  return `<svg class="stim" width="220" height="220" viewBox="0 0 220 220">${shape}</svg>`;
+}
+
+function drawBug(v) {
+  const rx = v[0] ? 78 : 50, ry = v[0] ? 36 : 50, cx = 110, cy = 120, col = "#5b4a8a";
+  let legs = "";
+  for (const dx of [-0.5, 0, 0.5]) {
+    const x = cx + dx * rx;
+    legs += `<line x1="${x}" y1="${cy}" x2="${x - 14}" y2="${cy + ry + 22}" stroke="${col}" stroke-width="5" stroke-linecap="round"/>`;
+  }
+  const body = `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${col}"/>`;
+  const headX = cx + rx + 8;
+  const head = `<circle cx="${headX}" cy="${cy - 6}" r="18" fill="${col}"/><circle cx="${headX + 6}" cy="${cy - 10}" r="4" fill="#fff"/>`;
+  const spots = v[1] ? [[-0.4, -0.25], [0.1, 0.3], [0.35, -0.3], [-0.1, 0.05]].map(([a, b]) =>
+    `<circle cx="${cx + a * rx}" cy="${cy + b * ry}" r="9" fill="#f2d16b"/>`).join("") : "";
+  const ant = v[2] ? `<path d="M${headX + 4} ${cy - 22} q 6 -34 30 -40" stroke="${col}" stroke-width="4" fill="none" stroke-linecap="round"/>
+                      <path d="M${headX - 6} ${cy - 22} q -4 -34 14 -48" stroke="${col}" stroke-width="4" fill="none" stroke-linecap="round"/>` : "";
+  return `<svg class="stim" width="260" height="220" viewBox="0 0 260 220">${legs}${body}${spots}${head}${ant}</svg>`;
+}
+
+function drawHouse(v) {
+  const wall = "#e0c9a6", trim = "#6b4f35";
+  const body = `<rect x="50" y="100" width="140" height="100" fill="${wall}" stroke="${trim}" stroke-width="3"/>`;
+  const roof = v[0]
+    ? `<rect x="40" y="82" width="160" height="20" fill="#9c3b2e"/>`
+    : `<polygon points="35,102 120,30 205,102" fill="#9c3b2e"/>`;
+  const chimney = v[2] ? (v[0] ? `<rect x="150" y="48" width="22" height="36" fill="#7a6d63"/>`
+                               : `<rect x="152" y="40" width="22" height="50" fill="#7a6d63"/>`) : "";
+  const win = (x) => `<rect x="${x}" y="122" width="34" height="30" fill="#a8d0f0" stroke="${trim}" stroke-width="3"/>`;
+  const windows = v[1] ? win(66) + win(140) : win(66);
+  const door = `<rect x="106" y="150" width="28" height="50" fill="${trim}"/>`;
+  return `<svg class="stim" width="240" height="220" viewBox="0 0 240 220">${chimney}${roof}${body}${windows}${door}</svg>`;
+}
+
+const DRAW = { shapes: drawShapes, bugs: drawBug, houses: drawHouse };
+
+function stimulusHTML(pos, k) {
+  return DRAW[STIM_SETS[pos]](physicalValues(k, MAPPINGS[pos]));
+}
+
+function describe(pos, k) {
+  const v = physicalValues(k, MAPPINGS[pos]);
+  return v.map((x, j) => FEATURE_NAMES[STIM_SETS[pos]][j][x]).join(", ");
+}
+
+/* ==========================================================================
+   EXPERIMENT
+   ========================================================================== */
+const jsPsych = initJsPsych({
+  show_progress_bar: true,
+  auto_update_progress_bar: true,
+  on_finish: () => {},
+});
+
+jsPsych.data.addProperties({
+  pid: PID, cond: COND, concept_order: ORDER.join("-"), seq_version: SEQ_VERSION + 1,
+  mappings: JSON.stringify(MAPPINGS), user_agent: navigator.userAgent,
+});
+
+const timeline = [];
+
+// ---- Consent (REPLACE with your approved consent text) ----
+timeline.push({
+  type: jsPsychHtmlButtonResponse,
+  stimulus: `<div class="consent">
+      <h2>Consent</h2>
+      <p><b>[PLACEHOLDER — replace with the consent text approved for your study.]</b></p>
+      <p>This study takes about 20 minutes. You will learn to sort pictures into groups. Participation is voluntary
+      and you may stop at any time. Responses are recorded under a study ID, not your name.</p>
+      <p>Contact: [name, email]</p></div>`,
+  choices: ["I agree to take part"],
+  data: { phase: "consent" },
+});
+
+// ---- Instructions ----
+timeline.push({
+  type: jsPsychInstructions,
+  show_clickable_nav: true,
+  pages: [
+    `<div class="instr"><h2>Welcome</h2>
+     <p>In this study you will learn <b>three different categories</b>, one at a time.</p>
+     <p>Each category has a hidden rule. You will see one picture at a time and decide whether it belongs to the category.
+     After each answer you will be told whether you were right. At first you will have to guess. Use the feedback to work out the rule.</p></div>`,
+    `<div class="instr"><h2>The rule</h2>
+     <p>Each picture varies in a few visible ways (for example color, shape and size).
+     The rule depends only on those features. It might be simple (one feature) or a combination of features.</p>
+     <p>Each of the three categories has a <b>new</b> rule and new pictures, so start fresh each time.</p></div>`,
+    `<div class="instr"><h2>One extra question</h2>
+     <p>Every few pictures, after you answer but <b>before</b> you see whether you were right, we will ask:</p>
+     <div class="probe-box"><b>How many more examples do you think you'll need until you know the rule for sure?</b></div>
+     <p>Give your best guess as a number. Enter <b>0</b> if you think you already know the rule.
+     There is no right answer; we are interested in your sense of how close you are.</p></div>`,
+    `<div class="instr"><h2>Ready</h2>
+     <p>After each category there is a short check without feedback, and you'll be asked to describe the rule in words.</p>
+     <p>Click Next to start the first category.</p></div>`,
+  ],
+  data: { phase: "instructions" },
+});
+
+ORDER.forEach((typ, pos) => {
+  const seq = DESIGN.sequences[typ][SEQ_VERSION];
+  const labels = DESIGN.labels[typ];
+  const name = NAMES[pos];
+  const base = { concept_pos: pos + 1, shj_type: typ, seq_id: seq.seq_id, stim_set: STIM_SETS[pos], category_name: name };
+
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<h2>Category ${pos + 1} of 3: ${name}</h2>
+               <p>New pictures and a new rule. Some of these pictures are <b>${name}s</b> and some are not.</p>
+               <p class="note">${seq.items.length} pictures, then a short check.</p>`,
+    choices: ["Start"],
+    data: { ...base, phase: "concept_intro" },
+  });
+
+  seq.items.forEach((k, idx) => {
+    const t = idx + 1;
+    const truth = labels[k] === 1;
+    const itemData = { ...base, trial: t, item: k, true_label: labels[k], features: describe(pos, k),
+                       is_probe: DESIGN.probe_trials.includes(t) ? 1 : 0 };
+
+    // 1. classify
+    timeline.push({
+      type: jsPsychHtmlButtonResponse,
+      stimulus: () => `${stimulusHTML(pos, k)}<div class="prompt">Is this a <b>${name}</b>?</div>`,
+      choices: ["Yes", "No"],
+      data: { ...itemData, phase: "learn" },
+      on_finish: (d) => {
+        d.response_yes = d.response === 0 ? 1 : 0;
+        d.correct = (d.response_yes === 1) === truth ? 1 : 0;
+      },
+    });
+
+    // 2. closeness probe (every 4th trial), before feedback
+    if (DESIGN.probe_trials.includes(t)) {
+      timeline.push({
+        type: jsPsychSurveyHtmlForm,
+        preamble: () => `${stimulusHTML(pos, k)}`,
+        html: `<div class="probe-box">
+                 <p><b>How many more examples do you think you'll need until you know the rule for sure?</b></p>
+                 <input type="number" name="more" min="0" max="100" step="1" required autofocus>
+                 <p class="note">Enter 0 if you already know the rule.</p></div>`,
+        button_label: "Continue",
+        data: { ...itemData, phase: "probe" },
+        on_finish: (d) => { d.probe_answer = parseInt(d.response.more, 10); },
+      });
+    }
+
+    // 3. feedback
+    timeline.push({
+      type: jsPsychHtmlKeyboardResponse,
+      stimulus: () => {
+        const last = jsPsych.data.get().filter({ phase: "learn", concept_pos: pos + 1, trial: t }).values()[0];
+        const head = last.correct ? `<div class="fb-correct">Correct!</div>` : `<div class="fb-wrong">Incorrect</div>`;
+        const detail = `<div class="fb-detail">This <b>${truth ? "is" : "is not"}</b> a ${name}.</div>`;
+        return `${stimulusHTML(pos, k)}${head}${detail}`;
+      },
+      choices: "NO_KEYS",
+      trial_duration: FEEDBACK_MS,
+      data: { ...itemData, phase: "feedback" },
+    });
+  });
+
+  // ---- test block: no feedback ----
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<h3>Quick check</h3><p>Now sort ${N_TEST_ITEMS} more pictures. You <b>won't</b> get feedback this time.</p>`,
+    choices: ["Start"],
+    data: { ...base, phase: "test_intro" },
+  });
+  shuffle([0, 1, 2, 3, 4, 5, 6, 7]).slice(0, N_TEST_ITEMS).forEach((k, idx) => {
+    const truth = labels[k] === 1;
+    timeline.push({
+      type: jsPsychHtmlButtonResponse,
+      stimulus: () => `${stimulusHTML(pos, k)}<div class="prompt">Is this a <b>${name}</b>?</div>`,
+      choices: ["Yes", "No"],
+      data: { ...base, phase: "test", trial: idx + 1, item: k, true_label: labels[k], features: describe(pos, k) },
+      on_finish: (d) => {
+        d.response_yes = d.response === 0 ? 1 : 0;
+        d.correct = (d.response_yes === 1) === truth ? 1 : 0;
+      },
+    });
+  });
+
+  // ---- rule description ----
+  timeline.push({
+    type: jsPsychSurveyHtmlForm,
+    preamble: `<h3>Describe the rule</h3>`,
+    html: `<p>In your own words, what makes something a <b>${name}</b>? If you're not sure, give your best guess.</p>
+           <textarea name="rule" rows="4" required></textarea>
+           <p>How sure are you that this is the right rule?</p>
+           <select name="rule_confidence" required>
+             <option value="">choose…</option><option>1 – guessing</option><option>2</option><option>3</option>
+             <option>4</option><option>5 – certain</option></select>`,
+    button_label: "Continue",
+    data: { ...base, phase: "rule" },
+    on_finish: (d) => { d.rule_text = d.response.rule; d.rule_confidence = parseInt(d.response.rule_confidence, 10); },
+  });
+});
+
+// ---- strategy question + debrief ----
+timeline.push({
+  type: jsPsychSurveyHtmlForm,
+  preamble: `<h3>Almost done</h3>`,
+  html: `<p>When you answered "how many more examples", how did you come up with a number? (optional)</p>
+         <textarea name="strategy" rows="4"></textarea>`,
+  button_label: "Continue",
+  data: { phase: "strategy" },
+  on_finish: (d) => { d.strategy_text = d.response.strategy; },
+});
+
+function dataCSV() {
+  return jsPsych.data.get().ignore(["stimulus", "preamble", "html"]).csv();
+}
+const filename = `concept_pilot_${PID}_cond${COND}.csv`;
+
+if (DATAPIPE_EXPERIMENT_ID) {
+  timeline.push({
+    type: jsPsychPipe,
+    action: "save",
+    experiment_id: DATAPIPE_EXPERIMENT_ID,
+    filename: filename,
+    data_string: () => dataCSV(),
+  });
+}
+
+timeline.push({
+  type: jsPsychHtmlButtonResponse,
+  stimulus: () => {
+    const test = jsPsych.data.get().filter({ phase: "test" });
+    const pct = test.count() ? Math.round(100 * test.select("correct").mean()) : 0;
+    return `<h2>Thank you!</h2>
+      <p>The study is about how people judge how close they are to learning a rule, and whether that judgment
+      matches an ideal learner or how well they've been doing recently.</p>
+      <p class="note">Your accuracy on the checks: ${pct}%</p>
+      ${DATAPIPE_EXPERIMENT_ID ? "<p>Your responses have been saved. You can close this window.</p>"
+                               : "<p><b>Experimenter:</b> click below to download the data file.</p>"}`;
+  },
+  choices: DATAPIPE_EXPERIMENT_ID ? [] : ["Download data"],
+  data: { phase: "end" },
+  on_finish: () => { if (!DATAPIPE_EXPERIMENT_ID) jsPsych.data.get().ignore(["stimulus", "preamble", "html"]).localSave("csv", filename); },
+});
+
+jsPsych.run(timeline);
+</script>
+</body>
+</html>
